@@ -2426,6 +2426,18 @@
 </div>
 
 <!-- GÉNÉRIQUE — POPUP VILLE (pour toutes les cases de Conversion) -->
+<!-- GRIS / VIOLET — POPUP CHOIX -->
+<div id="grisviolet-popup" onclick="if(event.target.id==='grisviolet-popup') cancelGrisVioletPopup()">
+  <div class="leadcat-box">
+    <h3>Gris ou Violet ?</h3>
+    <div class="leadcat-grid">
+      <button class="leadcat-btn gray" onclick="pickGrisViolet('rdv_gris','Gris')">⬜ Gris</button>
+      <button class="leadcat-btn purple" onclick="pickGrisViolet('rdv_violet','Violet')">🟣 Violet</button>
+    </div>
+    <button class="leadcat-cancel" onclick="cancelGrisVioletPopup()">Annuler</button>
+  </div>
+</div>
+
 <div id="generic-ville-popup" onclick="if(event.target.id==='generic-ville-popup') cancelGenericVillePopup()">
   <div class="leadcat-box">
     <h3 id="generic-ville-title">📍 Dans quelle ville ?</h3>
@@ -2515,8 +2527,8 @@ const CALL_BUTTONS = [
   { key: 'rdv_2eme', icon: '🚗', name: '2ème voiture', cls: 'orange' },
   { key: 'autres_villes', icon: '📍', name: 'Autre ville', cls: 'gray' },
   { key: 'appel_naturel', icon: '📞', name: 'Appel naturel', cls: 'green-btn' },
-  { key: 'rdv_gris', icon: '⬜', name: 'Gris', cls: 'gray' },
-  { key: 'rdv_violet', icon: '🟣', name: 'Violet', cls: 'purple' },
+  { key: 'rdv_grisviolet', icon: '⬜🟣', name: 'Gris / Violet', cls: 'purple' },
+  { key: 'annulation', icon: '❌', name: 'Annuler', cls: 'red-btn' },
 ];
 
 // ── STATE ─────────────────────────────────────────────────────
@@ -3012,6 +3024,20 @@ function chooseNaturelResponse(type) {
   openVillePopupFor('appel_naturel', xp, 'Appel naturel');
 }
 
+function openGrisVioletPopup() {
+  const pop = document.getElementById('grisviolet-popup');
+  if (pop) pop.classList.add('open');
+}
+function cancelGrisVioletPopup() {
+  const pop = document.getElementById('grisviolet-popup');
+  if (pop) pop.classList.remove('open');
+}
+function pickGrisViolet(key, label) {
+  cancelGrisVioletPopup();
+  const xpVal = [...CONVERSION_ITEMS, ...GESTION_ITEMS, ...FACEBOOK_ITEMS, ...APPELS_ITEMS].find(i => i.key === key)?.xp || 5;
+  openGenericVillePopup(key, xpVal, label);
+}
+
 function openGenericVillePopup(key, xp, label) {
   if (key === 'appel_naturel') { openNaturelResponsePopup(xp); return; }
   openVillePopupFor(key, xp, label);
@@ -3132,6 +3158,7 @@ function openAnnulationPopup() {
 }
 
 function selectAnnulationType(type) {
+  if (/^Autre:\s*$/.test(type)) { showToast('✏️ Écris le motif / commentaire'); return; }
   pendingAnnulationNote = type;
   cancelAnnulationPopup();
   openAnnulationVillePopupDirect();
@@ -3987,6 +4014,7 @@ function buildCallGrid() {
         if (btn.key === 'leads_appeles') toggleLeadCatPopup();
         else if (btn.key === 'perdu') openPerduPopup();
         else if (btn.key === 'annulation') openAnnulationPopup();
+        else if (btn.key === 'rdv_grisviolet') openGrisVioletPopup();
         else if (btn.direct) {
           // Boutons directs sans popup ville (ex: docs_recup)
           const xpVal = [...CONVERSION_ITEMS, ...GESTION_ITEMS, ...FACEBOOK_ITEMS, ...APPELS_ITEMS].find(i => i.key === btn.key)?.xp || 3;
@@ -4004,7 +4032,7 @@ function buildCallGrid() {
       el.innerHTML = `
         <div class="icon">${btn.icon}</div>
         <div class="name">${btn.name}</div>
-        <div class="count" id="callval-${btn.key}">${state[btn.key] || 0}</div>`;
+        <div class="count" id="callval-${btn.key}">${btn.key === 'rdv_grisviolet' ? (state.rdv_gris || 0) + (state.rdv_violet || 0) : (state[btn.key] || 0)}</div>`;
     }
     grid.appendChild(el);
   });
@@ -4020,6 +4048,10 @@ function change(key, delta, xpVal) {
   // sync call grid
   const cel = document.getElementById('callval-' + key);
   if (cel) cel.textContent = newVal;
+  if (key === 'rdv_gris' || key === 'rdv_violet') {
+    const gv = document.getElementById('callval-rdv_grisviolet');
+    if (gv) gv.textContent = (state.rdv_gris || 0) + (state.rdv_violet || 0);
+  }
   const card = document.getElementById('card-' + key);
   if (card) { card.classList.remove('bumped'); void card.offsetWidth; card.classList.add('bumped'); }
   if (delta > 0) {
