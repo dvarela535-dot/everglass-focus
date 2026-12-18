@@ -2376,6 +2376,11 @@
   <div class="leadcat-box">
     <h3>📍 Dans quelle ville ?</h3>
     <div class="leadcat-grid" id="rdvfixe-ville-list"></div>
+    <div id="rdvfixe-client-zone" style="display:none;margin-top:10px">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:6px;font-weight:600">📝 Nom du client (Autre ville)</div>
+      <input id="rdvfixe-client-input" type="text" placeholder="Ex: Martin Dupont..." style="width:100%;box-sizing:border-box;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:'Rajdhani',sans-serif;font-size:15px;margin-bottom:8px;outline:none;" />
+      <button class="leadcat-btn" style="background:var(--green);color:#fff;border:none;" onclick="rdvFixeConfirmAutre()">Confirmer ✓</button>
+    </div>
     <button class="leadcat-cancel" onclick="cancelRdvVillePopup()">Annuler</button>
   </div>
 </div>
@@ -3184,11 +3189,7 @@ function renderAnnulationsList() {
   const el = document.getElementById('annulations-list');
   if (!el) return;
   const allEntries = [];
-  const history = getHistory();
-  history.forEach(h => {
-    if (h.iso === getTodayIso()) return;
-    (h.state && h.state.annulation_log || []).forEach(e => allEntries.push({ ...e, _iso: h.iso }));
-  });
+  // Uniquement la période affichée (jour en cours, ou agrégat semaine/mois en vue admin) — plus l'historique complet
   (state.annulation_log || []).forEach(e => allEntries.push({ ...e, _iso: getTodayIso() }));
   if (!allEntries.length) { el.innerHTML = ''; return; }
   const grouped = {};
@@ -3466,13 +3467,8 @@ function renderPerdusList() {
   const el = document.getElementById('perdus-list');
   if (!el) return;
 
-  // Agrège les logs de TOUS les jours (historique + aujourd'hui)
+  // Uniquement la période affichée (jour en cours, ou agrégat semaine/mois en vue admin) — plus l'historique complet
   const allEntries = [];
-  const history = getHistory();
-  history.forEach(h => {
-    if (h.iso === getTodayIso()) return; // on prend l'état live pour aujourd'hui
-    (h.state && h.state.perdu_log || []).forEach(e => allEntries.push({ ...e, _iso: h.iso }));
-  });
   (state.perdu_log || []).forEach(e => allEntries.push({ ...e, _iso: getTodayIso() }));
 
   if (!allEntries.length) {
@@ -3864,6 +3860,8 @@ function cancelRdvVillePopup() {
   pendingRdvSource = null;
   const pop = document.getElementById('rdvfixe-ville-popup');
   if (pop) pop.classList.remove('open');
+  const zone = document.getElementById('rdvfixe-client-zone');
+  if (zone) zone.style.display = 'none';
 }
 
 function rdvFixeAddVille(villeId) {
@@ -3871,10 +3869,33 @@ function rdvFixeAddVille(villeId) {
   const src = RDV_FIXE_SOURCES.find(s => s.id === pendingRdvSource);
   if (!src) { cancelRdvVillePopup(); return; }
 
+  // Si "autre ville" → demander le nom du client avant de confirmer
+  if (villeId === 'autre') {
+    const zone = document.getElementById('rdvfixe-client-zone');
+    const input = document.getElementById('rdvfixe-client-input');
+    if (zone) { zone.style.display = 'block'; if (input) { input.value = ''; input.focus(); } }
+    return;
+  }
+
+  rdvFixeLogEntry(villeId, null);
+}
+
+function rdvFixeConfirmAutre() {
+  const input = document.getElementById('rdvfixe-client-input');
+  const clientName = input ? input.value.trim() : '';
+  rdvFixeLogEntry('autre', clientName || null);
+}
+
+function rdvFixeLogEntry(villeId, clientName) {
+  const src = RDV_FIXE_SOURCES.find(s => s.id === pendingRdvSource);
+  if (!src) { cancelRdvVillePopup(); return; }
+
   state[src.key] = (state[src.key] || 0) + 1;
   state['ville_' + villeId] = (state['ville_' + villeId] || 0) + 1;
   if (!state.rdv_fixe_log) state.rdv_fixe_log = [];
-  state.rdv_fixe_log.push({ source: pendingRdvSource, ville: villeId });
+  const entry = { source: pendingRdvSource, ville: villeId };
+  if (clientName) entry.client = clientName;
+  state.rdv_fixe_log.push(entry);
 
   // synchronise les cartes/boutons existants liés à cette source
   const el = document.getElementById('val-' + src.key);
@@ -3892,6 +3913,8 @@ function rdvFixeAddVille(villeId) {
 
   const pop = document.getElementById('rdvfixe-ville-popup');
   if (pop) pop.classList.remove('open');
+  const zone = document.getElementById('rdvfixe-client-zone');
+  if (zone) zone.style.display = 'none';
   pendingRdvSource = null;
 
   updateRdvFixeDisplay();
@@ -6232,10 +6255,21 @@ function generateReport() {
   const villeRdvList = ALL_VILLES.map(v => ({ label: v.label, val: villeRdvMap[v.id] || 0 })).filter(x => x.val > 0).sort((a,b)=>b.val-a.val);
   const villeRdvAttribue = villeRdvList.reduce((a,x)=>a+x.val,0);
   const villeRdvNonAttribue = totalRdv - villeRdvAttribue;
+  // Noms des clients "Autre ville" collectés via le champ texte
+  const autreClients = [];
+  data.forEach(d => {
+    if (!d.s || !d.s.rdv_fixe_log) return;
+    d.s.rdv_fixe_log.forEach(e => {
+      if (e && e.ville === 'autre' && e.client) autreClients.push(e.client);
+    });
+  });
   const villeRdvAll = [...villeRdvList];
-  if (villeRdvNonAttribue > 0) villeRdvAll.push({ label: 'Non attribué', val: villeRdvNonAttribue, gray: true });
+  if (villeRdvNonAttribue > 0) villeRdvAll.push({ label: 'Non attribué', val: villeRdvNonAttribue, gray: true, clients: autreClients });
   const villeRdvHtml = villeRdvAll.length > 0
-    ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;justify-content:center">' + villeRdvAll.map(x => '<span style="font-size:9px;background:'+(x.gray?'rgba(100,116,139,.12)':'rgba(16,185,129,.12)')+';border:1px solid '+(x.gray?'rgba(100,116,139,.25)':'rgba(16,185,129,.25)')+';border-radius:6px;padding:2px 6px;color:'+(x.gray?'#64748b':'#10b981')+';font-weight:700">'+x.label+' <b>'+x.val+'</b></span>').join('') + '</div>'
+    ? '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;justify-content:center">' + villeRdvAll.map(x => {
+        const clientTip = (x.clients && x.clients.length > 0) ? ' · ' + x.clients.join(', ') : '';
+        return '<span title="'+clientTip.replace(/"/g,'&quot;')+'" style="font-size:9px;background:'+(x.gray?'rgba(100,116,139,.12)':'rgba(16,185,129,.12)')+';border:1px solid '+(x.gray?'rgba(100,116,139,.25)':'rgba(16,185,129,.25)')+';border-radius:6px;padding:2px 6px;color:'+(x.gray?'#64748b':'#10b981')+';font-weight:700">'+x.label+' <b>'+x.val+'</b>'+(clientTip ? ' <span style="font-weight:400;opacity:.8">'+clientTip+'</span>' : '')+'</span>';
+      }).join('') + '</div>'
     : '';
   let analyse = '';
   if (totalRdv === 0) {
@@ -6910,14 +6944,20 @@ function getPeriodRange(period) {
   }
   if (period === 'week') {
     const day = (now.getDay() + 6) % 7; // lundi = 0
+    const toLocalIso = d => {
+      const pad = n => String(n).padStart(2,'0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    };
     const monday = new Date(now); monday.setDate(now.getDate() - day);
     const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
-    return { start: monday.toISOString().slice(0,10), end: sunday.toISOString().slice(0,10) };
+    return { start: toLocalIso(monday), end: toLocalIso(sunday) };
   }
-  // month
-  const first = new Date(now.getFullYear(), now.getMonth(), 1);
-  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  return { start: first.toISOString().slice(0,10), end: last.toISOString().slice(0,10) };
+  // month — utiliser les valeurs locales pour éviter le décalage UTC
+  const y = now.getFullYear(), m = now.getMonth();
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const pad = n => String(n).padStart(2,'0');
+  const monthStr = pad(m + 1);
+  return { start: `${y}-${monthStr}-01`, end: `${y}-${monthStr}-${pad(lastDay)}` };
 }
 
 function setAdminPeriod(period) {
